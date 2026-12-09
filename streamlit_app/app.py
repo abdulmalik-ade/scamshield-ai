@@ -126,7 +126,7 @@ def analyze_message(text: str, model, low_th: float = 0.35, high_th: float = 0.6
         tier = "high"
         headline = "Likely a Scam or Unwanted Promo Message"
         summary = "This message shares strong patterns with scam or promotional spam texts."
-        confidence = proba * 100
+        signal_strength = proba * 100
         tip = "Do not tap any links, reply with personal details, or share your PIN, OTP, BVN, or NIN. Confirm directly with the organization using an official contact."
         note = (
             "Heads-up: Legitimate bank debit/credit alerts with numbers and amounts can sometimes look similar to promo messages."
@@ -137,14 +137,14 @@ def analyze_message(text: str, model, low_th: float = 0.35, high_th: float = 0.6
         tier = "mid"
         headline = "Proceed With Caution — Unclear Message"
         summary = "Some parts of this message are mixed or borderline, so it isn't clearly safe or clearly a scam."
-        confidence = max(proba, 1.0 - proba) * 100
+        signal_strength = max(proba, 1.0 - proba) * 100
         tip = "Pause before responding or clicking anything. Verify who sent it through a trusted channel first."
         note = "Short or unfamiliar messages near the middle range deserve extra care."
     else:
         tier = "low"
         headline = "Looks Safe / Everyday Message"
         summary = "No strong scam warning signs stood out in this message."
-        confidence = (1.0 - proba) * 100
+        signal_strength = (1.0 - proba) * 100
         tip = "Even when a message looks normal, never share passwords, OTPs, or banking details with unexpected senders."
         note = None
 
@@ -152,7 +152,7 @@ def analyze_message(text: str, model, low_th: float = 0.35, high_th: float = 0.6
         "tier": tier,
         "headline": headline,
         "summary": summary,
-        "confidence": confidence,
+        "signal_strength": signal_strength,
         "findings": findings,
         "tip": tip,
         "note": note,
@@ -173,7 +173,6 @@ def analyze_link(raw_url: str, model, low_th: float = 0.35, high_th: float = 0.6
     has_query_or_params = (feats_dict["NoOfEqualsInURL"] + feats_dict["NoOfQMarkInURL"] + feats_dict["NoOfAmpersandInURL"]) > 0
     has_phish_words = bool(PHISHING_URL_KEYWORDS.search(parse_target))
 
-    # Collect genuine structural risk indicators
     findings = []
     risk_signals = 0
 
@@ -208,8 +207,6 @@ def analyze_link(raw_url: str, model, low_th: float = 0.35, high_th: float = 0.6
         findings.append("Includes login, verification, or account-action wording inside the web address.")
         risk_signals += 1
 
-    # Calibrate against canonical https://www.<registered_domain> when the URL uses HTTPS
-    # and exhibits zero structural red flags (eliminates false alarms on clean apex/subdomain URLs)
     proba = raw_proba
     if cleaned.lower().startswith("https://") and risk_signals == 0 and reg_domain:
         canonical_url = f"https://www.{reg_domain}"
@@ -224,21 +221,21 @@ def analyze_link(raw_url: str, model, low_th: float = 0.35, high_th: float = 0.6
         tier = "high"
         headline = "High Risk — Suspicious Web Link"
         summary = "The structure of this link matches patterns commonly seen in phishing or deceptive URLs."
-        confidence = proba * 100
+        signal_strength = proba * 100
         tip = "Avoid logging in or entering card, bank, BVN, or NIN details here. Open the official website on your own instead."
         note = "This check inspects the link text alone without visiting the page."
     elif proba >= low_th:
         tier = "mid"
         headline = "Uncertain Link — Double-Check Before Opening"
         summary = "This link sits on the fence and needs a closer look before you trust it."
-        confidence = max(proba, 1.0 - proba) * 100
+        signal_strength = max(proba, 1.0 - proba) * 100
         tip = "Check the exact spelling of the website name and avoid entering sensitive info on unfamiliar pages."
         note = "Link-only checks cannot see what is displayed on a webpage or confirm who owns a new domain."
     else:
         tier = "low"
         headline = "Link Structure Looks Normal"
         summary = "Nothing in the web address itself raised a strong phishing alarm."
-        confidence = (1.0 - proba) * 100
+        signal_strength = (1.0 - proba) * 100
         tip = "Always check the exact website name carefully—scammers sometimes register lookalike addresses."
         note = "A normal-looking link still cannot guarantee a brand-new or impersonating website is safe."
 
@@ -246,7 +243,7 @@ def analyze_link(raw_url: str, model, low_th: float = 0.35, high_th: float = 0.6
         "tier": tier,
         "headline": headline,
         "summary": summary,
-        "confidence": confidence,
+        "signal_strength": signal_strength,
         "findings": findings,
         "tip": tip,
         "note": note,
@@ -265,8 +262,11 @@ def render_result(res: dict):
         unsafe_allow_html=True,
     )
 
-    st.write(f"**How sure is this check?** {res['confidence']:.0f}%")
-    st.progress(min(max(res["confidence"] / 100.0, 0.0), 1.0))
+    st.write(f"**Signal strength (distance from 50/50 threshold):** {res['signal_strength']:.0f}%")
+    st.progress(min(max(res["signal_strength"] / 100.0, 0.0), 1.0))
+    st.caption(
+        "Measures how far this individual score sits from the 50/50 decision boundary—not overall model accuracy."
+    )
 
     st.markdown("**What we noticed:**")
     for item in res["findings"]:
@@ -274,28 +274,28 @@ def render_result(res: dict):
 
     st.success(f"**Recommended next step:** {res['tip']}")
     if res["note"]:
-        st.caption(f"💡 {res['note']}")
+        st.caption(res["note"])
 
 
 # --- Sidebar: Quick Safety Guide + Creator Info ---
 with st.sidebar:
-    st.markdown("### 🛡️ Quick Safety Reminders")
+    st.markdown("### Quick Safety Reminders")
     st.write("- Banks and telecoms won't ask for your PIN, OTP, BVN, or NIN via a random link.")
     st.write("- Be extra careful with urgent 'account blocked' or 'you won a prize' alerts.")
     st.write("- When in doubt, open your official app or browser directly.")
 
     st.markdown("---")
     st.markdown(f"### Created by {CREATOR_NAME}")
-    st.write(f"🌐 [Portfolio]({PORTFOLIO_URL})")
-    st.write(f"💼 [LinkedIn]({LINKEDIN_URL})")
-    st.write(f"✉️ [{CONTACT_EMAIL}](mailto:{CONTACT_EMAIL})")
+    st.write(f"[Portfolio]({PORTFOLIO_URL})")
+    st.write(f"[LinkedIn]({LINKEDIN_URL})")
+    st.write(f"[{CONTACT_EMAIL}](mailto:{CONTACT_EMAIL})")
 
 
 # --- Hero Banner ---
 st.markdown(
     """
     <div class="hero-box">
-        <h1>🛡️ Welcome to ScamShield AI</h1>
+        <h1>Welcome to ScamShield AI</h1>
         <p>Paste a suspicious text message or website link below to check for common scam and phishing warning signs in seconds.</p>
     </div>
     """,
@@ -308,7 +308,7 @@ except Exception:
     st.error("We're having trouble loading the safety checker right now. Please refresh or try again shortly.")
     st.stop()
 
-tab_sms, tab_url = st.tabs(["💬 Check a Message", "🔗 Check a Website Link"])
+tab_sms, tab_url = st.tabs(["Check a Message", "Check a Website Link"])
 
 with tab_sms:
     st.subheader("Paste a Text, WhatsApp Message, or Alert")
